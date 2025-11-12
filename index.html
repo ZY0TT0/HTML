@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dynamic Quiz — Timer & Result Analysis</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root{--accent:#5b8def;--muted:#6c757d}
+    body{background:linear-gradient(180deg,#f7fbff 0%,#ffffff 60%);font-family:Inter,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    .card-quiz{border-radius:16px;box-shadow:0 8px 30px rgba(91,141,222,0.12)}
+    .question-area{min-height:180px}
+    .option{cursor:pointer;border-radius:10px;padding:12px;border:1px solid #e9eef9;margin-bottom:10px}
+    .option:hover{transform:translateY(-2px);transition:.12s}
+    .option.selected{background:var(--accent);color:white;border-color:var(--accent)}
+    .timer-badge{font-weight:700}
+    .progress-time{height:10px;border-radius:8px;overflow:hidden}
+    .progress-time > div{height:100%}
+    @media (max-width:576px){.question-area{min-height:150px}}
+  </style>
+</head>
+<body>
+<div class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-lg-9">
+      <div class="card card-quiz p-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <h3 id="app-title" class="mb-0">Dynamic Quiz Application</h3>
+            <small class="text-muted">Select category, difficulty and press Start</small>
+          </div>
+          <div class="text-end">
+            <div class="mb-1"><span class="badge bg-light text-dark">User: Guest</span></div>
+            <div><span id="global-score" class="badge bg-light text-dark">Score: 0</span></div>
+          </div>
+        </div>
+        <div id="config" class="mb-3">
+          <div class="row g-2">
+            <div class="col-sm-5">
+              <label class="form-label">Category</label>
+              <select id="category" class="form-select">
+                <option value="all">All</option>
+              </select>
+            </div>
+            <div class="col-sm-4">
+              <label class="form-label">Difficulty</label>
+              <select id="difficulty" class="form-select">
+                <option value="any">Any</option>
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+              </select>
+            </div>
+            <div class="col-sm-3 d-flex align-items-end">
+              <button id="startBtn" class="btn btn-primary w-100">Start Quiz</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="quizArea" class="d-none">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <div><strong>Question <span id="qIndex">1</span>/<span id="qTotal">1</span></strong></div>
+            <div class="text-end">
+              <div class="mb-1"><span id="timerLabel" class="timer-badge">00:15</span></div>
+              <div class="progress-time" style="width:160px">
+                <div id="timeProgress" class="bg-primary" style="width:100%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="question-area p-3 bg-white rounded mb-3">
+            <div id="questionText" class="mb-3"></div>
+            <div id="optionsList"></div>
+          </div>
+
+          <div class="d-flex justify-content-between">
+            <div>
+              <button id="prevBtn" class="btn btn-outline-secondary">Previous</button>
+              <button id="nextBtn" class="btn btn-outline-secondary">Next</button>
+            </div>
+            <div>
+              <button id="submitBtn" class="btn btn-success">Submit Quiz</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="resultArea" class="d-none mt-4">
+          <h4>Result Analysis</h4>
+          <div class="row">
+            <div class="col-md-6">
+              <canvas id="pieChart"></canvas>
+            </div>
+            <div class="col-md-6">
+              <canvas id="barChart"></canvas>
+            </div>
+          </div>
+          <div class="mt-3">
+            <table class="table table-striped">
+              <thead><tr><th>#</th><th>Question</th><th>Your Answer</th><th>Correct</th><th>Time(s)</th></tr></thead>
+              <tbody id="resultRows"></tbody>
+            </table>
+            <div class="d-flex justify-content-between">
+              <div><button id="restartBtn" class="btn btn-outline-primary">Restart</button></div>
+              <div><a id="downloadBtn" class="btn btn-outline-secondary" href="#">Download Results</a></div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const QUESTIONS = [
+  {id:1,category:'Math',difficulty:'easy',q:'What is 1 + 2?',opts:['1','2','3','4'],answer:2},
+  {id:2,category:'Math',difficulty:'medium',q:'Solve: 7 * 6 ?',opts:['42','36','48','40'],answer:0},
+  {id:3,category:'General',difficulty:'easy',q:'Capital of France?',opts:['Berlin','Madrid','Paris','Lisbon'],answer:2},
+  {id:4,category:'Science',difficulty:'hard',q:'What is the chemical symbol for Gold?',opts:['Au','Ag','Gd','Go'],answer:0},
+  {id:5,category:'General',difficulty:'medium',q:'Which planet is known as the Red Planet?',opts:['Earth','Mars','Venus','Jupiter'],answer:1}
+];
+let state = {
+  filtered:[],index:0,answers:[],times:[],perQuestionStart:0,questionTimeLimit:15,quizStartedAt:0
+};
+function init(){
+  const cats = Array.from(new Set(QUESTIONS.map(x=>x.category)));
+  const catSelect = document.getElementById('category');
+  cats.forEach(c=>{const o=document.createElement('option');o.value=c;o.textContent=c;catSelect.appendChild(o)});
+  document.getElementById('startBtn').addEventListener('click',startQuiz);
+  document.getElementById('nextBtn').addEventListener('click',nextQuestion);
+  document.getElementById('prevBtn').addEventListener('click',prevQuestion);
+  document.getElementById('submitBtn').addEventListener('click',submitQuiz);
+  document.getElementById('restartBtn').addEventListener('click',()=>location.reload());
+}
+function startQuiz(){
+  const cat = document.getElementById('category').value;
+  const diff = document.getElementById('difficulty').value;
+  state.filtered = QUESTIONS.filter(q=> (cat==='all' || q.category===cat) && (diff==='any' || q.difficulty===diff));
+  if(state.filtered.length===0){alert('No questions match selection');return}
+  state.index=0;state.answers=Array(state.filtered.length).fill(null);state.times=Array(state.filtered.length).fill(0);
+  state.quizStartedAt = Date.now();
+  document.getElementById('qTotal').textContent = state.filtered.length;
+  document.getElementById('config').classList.add('d-none');
+  document.getElementById('quizArea').classList.remove('d-none');
+  loadQuestion();
+}
+function loadQuestion(){
+  const q = state.filtered[state.index];
+  document.getElementById('qIndex').textContent = state.index+1;
+  document.getElementById('questionText').textContent = q.q;
+  const opts = document.getElementById('optionsList');opts.innerHTML='';
+  q.opts.forEach((o,i)=>{
+    const div = document.createElement('div');div.className='option';div.dataset.idx=i;div.textContent = o;
+    if(state.answers[state.index]===i) div.classList.add('selected');
+    div.addEventListener('click',()=>selectOption(i));
+    opts.appendChild(div);
+  });
+  updateScoreBadge();
+  startTimer();
+}
+function selectOption(i){
+  state.answers[state.index]=i;
+  const nodes = document.querySelectorAll('#optionsList .option');
+  nodes.forEach(n=>n.classList.remove('selected'));
+  nodes[i].classList.add('selected');
+}
+let timerInterval=null;let remaining=0;
+function startTimer(){
+  clearInterval(timerInterval);
+  remaining = state.questionTimeLimit;
+  state.perQuestionStart = Date.now();
+  updateTimerDisplay();
+  timerInterval = setInterval(()=>{
+    remaining--; updateTimerDisplay(); if(remaining<=0){autoSaveAndNext();}
+  },1000);
+}
+function updateTimerDisplay(){
+  const lbl = document.getElementById('timerLabel');
+  const mm = String(Math.floor(remaining/60)).padStart(2,'0');
+  const ss = String(remaining%60).padStart(2,'0');
+  lbl.textContent = mm+':' + ss;
+  const pct = (remaining/state.questionTimeLimit)*100;
+  document.getElementById('timeProgress').style.width = pct+'%';
+}
+function autoSaveAndNext(){
+  clearInterval(timerInterval);
+  const spent = Math.round((Date.now()-state.perQuestionStart)/1000);
+  state.times[state.index]+=spent;
+  if(state.index < state.filtered.length-1){state.index++; loadQuestion()} else {submitQuiz()}
+}
+function nextQuestion(){
+  clearInterval(timerInterval);
+  const spent = Math.round((Date.now()-state.perQuestionStart)/1000);
+  state.times[state.index]+=spent;
+  if(state.index < state.filtered.length-1){state.index++; loadQuestion()} else {submitQuiz()}
+}
+function prevQuestion(){
+  clearInterval(timerInterval);
+  const spent = Math.round((Date.now()-state.perQuestionStart)/1000);
+  state.times[state.index]+=spent;
+  if(state.index>0){state.index--; loadQuestion()} else {loadQuestion();}
+}
+function submitQuiz(){
+  clearInterval(timerInterval);
+  for(let i=0;i<state.filtered.length;i++) if(state.times[i]===0) state.times[i]=1;
+  const totalCorrect = state.filtered.reduce((acc,q,i)=> acc + (state.answers[i]===q.answer?1:0),0);
+  showResults(totalCorrect);
+}
+function showResults(correctCount){
+  document.getElementById('quizArea').classList.add('d-none');
+  document.getElementById('resultArea').classList.remove('d-none');
+  document.getElementById('global-score').textContent = `Score: ${correctCount}/${state.filtered.length}`;
+  const wrong = state.filtered.length - correctCount;
+  const pieCtx = document.getElementById('pieChart');
+  new Chart(pieCtx, {type:'doughnut',data:{labels:['Correct','Incorrect'],datasets:[{data:[correctCount,wrong],backgroundColor:['#4cae4c','#d9534f']}],options:{plugins:{legend:{position:'bottom'}}}});
+  const labels = state.filtered.map((q,i)=>`Q${i+1}`);
+  const barCtx = document.getElementById('barChart');
+  new Chart(barCtx,{type:'bar',data:{labels, datasets:[{label:'Time spent (s)',data:state.times}]},options:{scales:{y:{beginAtZero:true}}}});
+  const tbody = document.getElementById('resultRows');tbody.innerHTML='';
+  state.filtered.forEach((q,i)=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${i+1}</td><td>${q.q}</td><td>${state.answers[i]===null?'-':q.opts[state.answers[i]]}</td><td>${q.opts[q.answer]}</td><td>${state.times[i]}</td>`;
+    tbody.appendChild(tr);
+  });
+  const resultsObj = {summary:{score:correctCount,total:state.filtered.length},answers:state.answers,times:state.times,questions:state.filtered};
+  const blob = new Blob([JSON.stringify(resultsObj,null,2)],{type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const download = document.getElementById('downloadBtn');download.href = url;download.download = 'quiz_results.json';
+}
+function updateScoreBadge(){
+  const scored = state.filtered.reduce((acc,q,i)=> acc + (state.answers[i]===q.answer?1:0),0);
+  document.getElementById('global-score').textContent = `Score: ${scored}/${state.filtered.length}`;
+}
+window.addEventListener('load',init);
+</script>
+
+<!-- Selenium Java test example (copy into your Eclipse/IntelliJ project) -->
+
+<!--
+Save the following Java code as QuizAutomationTest.java in your Selenium project.
+Ensure chromedriver is on PATH or specify its location.
+-->
+
+<!-- Java Selenium test example (this block is intentionally commented out so it doesn't render on the page).
+Save the Java code below as QuizAutomationTest.java in your Selenium project and run it from Eclipse/IntelliJ. Make sure chromedriver is available on your PATH or set its path in code.
+
+import org.openqa.selenium.*;
+import org.openqa.selenium.chrome.ChromeDriver;
+import org.openqa.selenium.chrome.ChromeOptions;
+import org.openqa.selenium.io.FileHandler;
+import java.io.File;
+import java.time.Duration;
+import java.util.List;
+
+public class QuizAutomationTest {
+    public static void main(String[] args) throws Exception {
+        ChromeOptions opts = new ChromeOptions();
+        opts.addArguments("--start-maximized");
+        WebDriver driver = new ChromeDriver(opts);
+        driver.manage().timeouts().implicitlyWait(Duration.ofSeconds(5));
+
+        String url = "file:///C:/Users/ASUS/OneDrive/Desktop/index.txt";
+        driver.get(url);
+        System.out.println("URL: " + driver.getCurrentUrl());
+        System.out.println("Title: " + driver.getTitle());
+
+        WebElement start = driver.findElement(By.id("startBtn"));
+        start.click();
+        Thread.sleep(800);
+
+        int qTotal = Integer.parseInt(driver.findElement(By.id("qTotal")).getText());
+        for(int i=0;i<qTotal;i++){
+            WebElement questionText = driver.findElement(By.id("questionText"));
+            System.out.println("Q"+(i+1)+": "+questionText.getText());
+            List<WebElement> optsEl = driver.findElements(By.cssSelector("#optionsList .option"));
+            // Example: pick 3rd option for Q1, otherwise pick first option
+            int pick = (i==0)?2:0;
+            if(pick < optsEl.size()) optsEl.get(pick).click();
+            File src = ((TakesScreenshot)driver).getScreenshotAs(OutputType.FILE);
+            FileHandler.copy(src, new File("step_"+ (i+1) +".png"));
+            WebElement next = driver.findElement(By.id("nextBtn"));
+            next.click();
+            Thread.sleep(500);
+        }
+        WebElement submit = driver.findElement(By.id("submitBtn"));
+        submit.click();
+        Thread.sleep(1000);
+        File res = ((TakesScreenshot)driver).getScreenshotAs(OutputType.FILE);
+        FileHandler.copy(res, new File("result.png"));
+        System.out.println("Test completed");
+        driver.quit();
+    }
+}
+-->
+
+<!-- Notes:
+- Replace file:/// path with your local HTML file path or host the file on a local server.
+- Capture screen recording with any tool (OBS, Loom, etc.) while running the test.
+- Save Selenium logs and screenshots; include them in the test report and upload to Drive/GitHub.
+-->
+
+</body>
+</html>
